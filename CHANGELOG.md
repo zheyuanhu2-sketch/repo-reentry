@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1 - 2026-07-16
+
+- detect content changes within the same dirty or untracked path
+- hash full dirty files up to 5 MB and sample larger files
+- exclude sensitive env/key contents while retaining metadata-based staleness detection
+
 ## v0.1.0 - 2026-07-16
 
 Initial public release.

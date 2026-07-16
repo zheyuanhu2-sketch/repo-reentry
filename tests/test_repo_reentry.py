@@ -144,6 +144,13 @@ class RepoReentryTests(unittest.TestCase):
             payload["errors"],
         )
 
+    def test_handoff_only_artifacts_do_not_make_project_state_dirty(self) -> None:
+        self.scaffold("continuity-only")
+        result = self.cli("inspect", "--root", ".", "--json")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["git"]["working_tree"], "clean")
+        self.assertEqual(payload["git"]["changes"], [])
+
     def test_link_preserves_existing_rules_and_detects_adapters(self) -> None:
         handoff = self.scaffold("universal-handoff")
         self.complete_handoff(handoff)
@@ -255,6 +262,23 @@ class RepoReentryTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(strict.returncode, 1)
+
+    def test_same_dirty_path_content_change_produces_snapshot_warning(self) -> None:
+        dirty = self.write("same-path.py", "print('one')\n")
+        handoff = self.scaffold("same-dirty-path")
+        self.complete_handoff(handoff)
+        dirty.write_text("print('two')\n", encoding="utf-8", newline="\n")
+        result = self.cli(
+            "verify",
+            "--root",
+            ".",
+            "--handoff",
+            handoff.relative_to(self.repo).as_posix(),
+        )
+        payload = json.loads(result.stdout)
+        self.assertTrue(
+            any("Recorded snapshot differs" in item for item in payload["warnings"])
+        )
 
     def test_backticked_windows_absolute_path_warns(self) -> None:
         handoff = self.scaffold("absolute-path")

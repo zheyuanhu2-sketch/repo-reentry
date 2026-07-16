@@ -247,7 +247,7 @@ def list_repo_files(root: Path, git_repo: bool, max_files: int = 20000) -> list[
 
 
 def parse_git_status(root: Path) -> list[dict[str, str]]:
-    output = git_output(root, "status", "--short")
+    output = git_output(root, "status", "--short", "--untracked-files=all")
     changes: list[dict[str, str]] = []
     for line in output.splitlines():
         if len(line) < 4:
@@ -280,6 +280,65 @@ def continuity_only_git_delta(root: Path, old_head: str, new_head: str) -> bool:
         return False
     paths = [line.strip().replace("\\", "/") for line in output.splitlines() if line.strip()]
     return bool(paths) and all(is_continuity_path(path) for path in paths)
+
+
+def is_sensitive_content_path(relative: str) -> bool:
+    path = Path(relative)
+    lower_name = path.name.lower()
+    if lower_name == ".env":
+        return True
+    if lower_name.startswith(".env.") and not is_example_env_name(lower_name):
+        return True
+    return path.suffix.lower() in {".key", ".pem", ".p12", ".pfx", ".jks", ".keystore"}
+
+
+def hash_dirty_path(root: Path, change: dict[str, str]) -> dict[str, Any]:
+    relative = change["path"]
+    path = root / relative
+    evidence: dict[str, Any] = {
+        "status": change["status"],
+        "path": relative,
+    }
+    if not path.exists():
+        evidence["kind"] = "missing"
+        evidence["sha256"] = hashlib.sha256(b"<missing>").hexdigest()
+        return evidence
+    if path.is_symlink():
+        target = os.readlink(path)
+        evidence["kind"] = "symlink"
+        evidence["sha256"] = hashlib.sha256(target.encode("utf-8", errors="replace")).hexdigest()
+        return evidence
+    if not path.is_file():
+        evidence["kind"] = "non-file"
+        evidence["sha256"] = hashlib.sha256(str(path.stat().st_mtime_ns).encode()).hexdigest()
+        return evidence
+
+    stat = path.stat()
+    evidence["kind"] = "file"
+    evidence["size"] = stat.st_size
+    if is_sensitive_content_path(relative):
+        metadata = f"sensitive:{stat.st_size}:{stat.st_mtime_ns}".encode()
+        evidence["content"] = "excluded-sensitive"
+        evidence["sha256"] = hashlib.sha256(metadata).hexdigest()
+        return evidence
+
+    digest = hashlib.sha256()
+    max_full_hash = 5 * 1024 * 1024
+    with path.open("rb") as stream:
+        if stat.st_size <= max_full_hash:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+            evidence["content"] = "full"
+        else:
+            first = stream.read(64 * 1024)
+            stream.seek(max(0, stat.st_size - 64 * 1024))
+            last = stream.read(64 * 1024)
+            digest.update(str(stat.st_size).encode())
+            digest.update(first)
+            digest.update(last)
+            evidence["content"] = "sampled"
+    evidence["sha256"] = digest.hexdigest()
+    return evidence
 
 
 def recent_commits(root: Path, limit: int) -> list[dict[str, str]]:
@@ -458,6 +517,7 @@ def snapshot(root: Path, recent_limit: int = 8) -> dict[str, Any]:
     state = {
         "working_tree": data["git"]["working_tree"],
         "changes": data["git"]["changes"],
+        "dirty_content": [hash_dirty_path(root, item) for item in data["git"]["changes"]],
         "verification_commands": data["verification_commands"],
     }
     normalized = json.dumps(state, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
