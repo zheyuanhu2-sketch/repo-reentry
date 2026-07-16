@@ -1,0 +1,25 @@
+name: Agent adapter or feature
+description: Propose a practical extension backed by a real handoff workflow.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Real use case
+      description: Which agent transition or continuity failure does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Proposed behavior
+      description: Name the files read or written and the expected verification.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Safety and compatibility risks
+    validations:
+      required: true
