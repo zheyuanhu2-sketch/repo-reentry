@@ -17,7 +17,7 @@
   <a href="#安装">安装</a> ·
   <a href="#项目记忆层">项目记忆层</a> ·
   <a href="#安全边界">安全边界</a> ·
-  <a href="https://github.com/zheyuanhu2-sketch/repo-reentry/releases/download/v0.2.0/repo-reentry-v0.2.0-demo.mp4">观看 30 秒介绍视频</a>
+  <a href="https://github.com/zheyuanhu2-sketch/repo-reentry/releases/download/v0.2.0/repo-reentry-v0.2.0-zh-douyin.mp4">观看 30 秒中文竖屏介绍视频</a>
 </p>
 
 # Repo Reentry

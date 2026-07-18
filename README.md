@@ -17,7 +17,7 @@
   <a href="#install">Install</a> ·
   <a href="#the-memory-layer">Memory layer</a> ·
   <a href="#safety">Safety</a> ·
-  <a href="https://github.com/zheyuanhu2-sketch/repo-reentry/releases/download/v0.2.0/repo-reentry-v0.2.0-demo.mp4">Watch the 30-second demo</a>
+  <a href="https://github.com/zheyuanhu2-sketch/repo-reentry/releases/download/v0.2.0/repo-reentry-v0.2.0-zh-douyin.mp4">Watch the 30-second Chinese vertical demo</a>
 </p>
 
 # Repo Reentry
