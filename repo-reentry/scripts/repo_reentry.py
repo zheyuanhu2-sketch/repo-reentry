@@ -16,10 +16,16 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = 1
+VERSION = 2
+SUPPORTED_HANDOFF_VERSIONS = {1, 2}
 MARKER_START = "<!-- repo-reentry:start -->"
 MARKER_END = "<!-- repo-reentry:end -->"
 FILL_MARKER = "REPO_REENTRY_FILL"
+MEMORY_FILL_MARKER = "REPO_REENTRY_MEMORY_FILL"
+HANDOFF_DIR = Path("docs") / "ai-handoffs"
+LATEST_RELATIVE = HANDOFF_DIR / "LATEST.md"
+MEMORY_RELATIVE = HANDOFF_DIR / "PROJECT_MEMORY.md"
+STATE_RELATIVE = HANDOFF_DIR / "STATE.json"
 REQUIRED_HEADINGS = [
     "## Start here",
     "## Current objective",
@@ -33,6 +39,15 @@ REQUIRED_HEADINGS = [
     "## Open decisions",
     "## Next steps",
     "## Reactivation prompt",
+]
+MEMORY_HEADINGS = [
+    "## Project identity",
+    "## Architecture and invariants",
+    "## Working conventions",
+    "## User intent and preferences",
+    "## Durable decisions",
+    "## Environment and setup",
+    "## Vocabulary",
 ]
 
 SKIP_DIRS = {
@@ -149,6 +164,9 @@ CONTINUITY_EXACT_PATHS = {
     ".windsurf/rules/repo-reentry.md",
     ".opencode/AGENTS.md",
     ".agents/rules/repo-reentry.md",
+    LATEST_RELATIVE.as_posix(),
+    MEMORY_RELATIVE.as_posix(),
+    STATE_RELATIVE.as_posix(),
 }
 
 
@@ -168,7 +186,11 @@ def run_command(args: list[str], cwd: Path) -> tuple[int, str, str]:
             stderr=subprocess.PIPE,
             check=False,
         )
-        return result.returncode, result.stdout.strip(), result.stderr.strip()
+        return (
+            result.returncode,
+            result.stdout.rstrip("\r\n"),
+            result.stderr.rstrip("\r\n"),
+        )
     except FileNotFoundError as exc:
         return 127, "", str(exc)
 
@@ -577,6 +599,33 @@ def load_template() -> str:
     return template_path.read_text(encoding="utf-8")
 
 
+def load_memory_template() -> str:
+    template_path = Path(__file__).resolve().parent.parent / "assets" / "project-memory-template.md"
+    return template_path.read_text(encoding="utf-8")
+
+
+def ensure_project_memory(root: Path) -> tuple[Path, bool]:
+    memory = root / MEMORY_RELATIVE
+    if memory.exists():
+        if not memory.is_file():
+            raise ValueError(f"Project memory is not a file: {MEMORY_RELATIVE.as_posix()}")
+        return memory, False
+    atomic_write_text(memory, load_memory_template())
+    return memory, True
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def slugify(value: str) -> str:
     value = value.strip().lower()
     value = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "-", value)
@@ -623,6 +672,7 @@ def render_handoff(
         "git_head": git["head"],
         "working_tree": git["working_tree"],
         "snapshot_sha256": data["snapshot_sha256"],
+        "project_memory": MEMORY_RELATIVE.as_posix(),
         "topic_title": title_from_slug(topic),
         "dirty_files": format_dirty_files(git["changes"]),
         "verification_commands": format_commands(data["verification_commands"]),
@@ -650,6 +700,24 @@ def parse_frontmatter(text: str) -> dict[str, str]:
     return data
 
 
+def upsert_frontmatter(text: str, replacements: dict[str, str]) -> str:
+    if not text.startswith("---\n"):
+        raise ValueError("Handoff is missing YAML frontmatter.")
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        raise ValueError("Handoff frontmatter is not terminated.")
+    frontmatter = text[4:end]
+    for key, value in replacements.items():
+        escaped = str(value).replace('"', '\\"')
+        pattern = rf"(?m)^{re.escape(key)}:\s*.*$"
+        line = f'{key}: "{escaped}"'
+        if re.search(pattern, frontmatter):
+            frontmatter = re.sub(pattern, line, frontmatter, count=1)
+        else:
+            frontmatter = frontmatter.rstrip() + "\n" + line
+    return "---\n" + frontmatter + text[end:]
+
+
 def secret_findings(text: str) -> list[str]:
     findings: list[str] = []
     for label, pattern in SECRET_PATTERNS.items():
@@ -665,6 +733,50 @@ def absolute_path_findings(text: str) -> list[str]:
     findings.extend(windows[:5])
     findings.extend(unix[:5])
     return findings
+
+
+def verify_project_memory(root: Path, memory: Path, strict: bool = False) -> dict[str, Any]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    memory = ensure_within(root, memory)
+    if not memory.exists():
+        return {
+            "ok": False,
+            "errors": [f"Project memory does not exist: {repo_relative(root, memory)}"],
+            "warnings": [],
+        }
+    if not memory.is_file():
+        return {
+            "ok": False,
+            "errors": [f"Project memory is not a file: {repo_relative(root, memory)}"],
+            "warnings": [],
+        }
+
+    text = memory.read_text(encoding="utf-8", errors="replace")
+    for heading in MEMORY_HEADINGS:
+        if heading not in text:
+            errors.append(f"Missing project-memory heading: {heading}")
+    if MEMORY_FILL_MARKER in text:
+        errors.append("Unresolved REPO_REENTRY_MEMORY_FILL placeholders remain.")
+    for label in secret_findings(text):
+        errors.append(f"Possible secret detected in project memory: {label}.")
+    absolute_paths = absolute_path_findings(text)
+    if absolute_paths:
+        warnings.append(
+            "Absolute user paths reduce project-memory portability: "
+            + ", ".join(absolute_paths)
+        )
+    if len(text.splitlines()) < 24:
+        warnings.append("Project memory is unusually short; confirm durable context is covered.")
+    if strict and warnings:
+        errors.extend(f"Strict mode: {warning}" for warning in warnings)
+    return {
+        "ok": not errors,
+        "memory": repo_relative(root, memory),
+        "sha256": sha256_file(memory),
+        "errors": errors,
+        "warnings": warnings,
+    }
 
 
 def verify_handoff(root: Path, handoff: Path, strict: bool) -> dict[str, Any]:
@@ -691,10 +803,34 @@ def verify_handoff(root: Path, handoff: Path, strict: bool) -> dict[str, Any]:
     missing_keys = sorted(required_keys - set(frontmatter))
     if missing_keys:
         errors.append("Missing frontmatter keys: " + ", ".join(missing_keys))
-    if frontmatter.get("repo_reentry_version") != str(VERSION):
-        errors.append(f"repo_reentry_version must be {VERSION}.")
+    raw_version = frontmatter.get("repo_reentry_version", "")
+    try:
+        handoff_version = int(raw_version)
+    except ValueError:
+        handoff_version = 0
+    if handoff_version not in SUPPORTED_HANDOFF_VERSIONS:
+        errors.append(
+            "repo_reentry_version must be one of: "
+            + ", ".join(str(item) for item in sorted(SUPPORTED_HANDOFF_VERSIONS))
+            + "."
+        )
+    elif handoff_version < VERSION:
+        warnings.append(
+            f"Legacy handoff v{handoff_version}; run refresh to migrate it to v{VERSION}."
+        )
     if frontmatter.get("repo_root") not in {".", "./"}:
         warnings.append("repo_root should normally be repository-relative: '.'.")
+
+    memory_result: dict[str, Any] | None = None
+    memory_relative = frontmatter.get("project_memory", "")
+    if handoff_version >= 2:
+        if not memory_relative:
+            errors.append("Missing frontmatter key: project_memory")
+        else:
+            memory_path = ensure_within(root, root / memory_relative)
+            memory_result = verify_project_memory(root, memory_path, strict=False)
+            errors.extend(memory_result["errors"])
+            warnings.extend(memory_result["warnings"])
 
     for heading in REQUIRED_HEADINGS:
         if heading not in text:
@@ -752,6 +888,7 @@ def verify_handoff(root: Path, handoff: Path, strict: bool) -> dict[str, Any]:
         "errors": errors,
         "warnings": warnings,
         "current_snapshot_sha256": current["snapshot_sha256"],
+        "project_memory": memory_result,
     }
 
 
@@ -761,9 +898,9 @@ def continuity_block() -> str:
             MARKER_START,
             "## AI continuity",
             "",
-            "Before continuing prior work, read `docs/ai-handoffs/LATEST.md` and the linked dated handoff.",
-            "Verify its branch, Git HEAD, working tree, tests, and constraints against the current repository before editing.",
-            "Before switching agents or ending substantial work, update the dated handoff and relink it with Repo Reentry.",
+            "Before continuing prior work, read `docs/ai-handoffs/PROJECT_MEMORY.md`, then `docs/ai-handoffs/LATEST.md` and its linked handoff.",
+            "Run Repo Reentry `resume` to compare the saved checkpoint with the current branch, Git HEAD, working tree, and memory digests before editing.",
+            "Before switching agents or ending substantial work, update durable memory and the active handoff, then run Repo Reentry `switch`.",
             MARKER_END,
         ]
     )
@@ -953,7 +1090,7 @@ def restore_file_backups(backups: dict[Path, bytes | None]) -> None:
 
 
 def write_latest(root: Path, handoff: Path) -> Path:
-    handoff_dir = root / "docs" / "ai-handoffs"
+    handoff_dir = root / HANDOFF_DIR
     handoff_dir.mkdir(parents=True, exist_ok=True)
     latest = handoff_dir / "LATEST.md"
     relative_target = handoff.relative_to(handoff_dir).as_posix()
@@ -963,12 +1100,164 @@ def write_latest(root: Path, handoff: Path) -> Path:
             "",
             f"Continue from [{handoff.name}]({relative_target}).",
             "",
-            "Any receiving agent must verify Git state and project instructions before editing.",
+            "Read `PROJECT_MEMORY.md` first, then run Repo Reentry `resume` to verify saved state before editing.",
             "",
         ]
     )
     atomic_write_text(latest, content)
     return latest
+
+
+def write_state(
+    root: Path,
+    handoff: Path,
+    selected: list[str],
+    current: dict[str, Any],
+) -> Path:
+    text = handoff.read_text(encoding="utf-8", errors="replace")
+    frontmatter = parse_frontmatter(text)
+    memory_relative = frontmatter.get("project_memory", MEMORY_RELATIVE.as_posix())
+    memory = ensure_within(root, root / memory_relative)
+    state = {
+        "repo_reentry_version": VERSION,
+        "captured_at": current["captured_at"],
+        "latest_handoff": repo_relative(root, handoff),
+        "project_memory": repo_relative(root, memory) if memory.exists() else memory_relative,
+        "source_agent": frontmatter.get("source_agent", ""),
+        "target_agent": frontmatter.get("target_agent", ""),
+        "git": {
+            "branch": current["git"]["branch"],
+            "head": current["git"]["head"],
+            "working_tree": current["git"]["working_tree"],
+            "snapshot_sha256": current["snapshot_sha256"],
+        },
+        "digests": {
+            "handoff_sha256": sha256_text(text),
+            "project_memory_sha256": sha256_file(memory) if memory.exists() else None,
+        },
+        "entrypoints": selected,
+    }
+    state_path = root / STATE_RELATIVE
+    atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+    return state_path
+
+
+def latest_handoff_path(root: Path) -> Path:
+    latest = root / LATEST_RELATIVE
+    if not latest.exists():
+        raise ValueError(f"Missing stable handoff pointer: {LATEST_RELATIVE.as_posix()}")
+    text = latest.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"\[[^\]]+\]\(([^)]+)\)", text)
+    if not match:
+        raise ValueError("LATEST.md does not contain a dated handoff link.")
+    target = ensure_within(root, latest.parent / match.group(1))
+    if target.name.upper() == "LATEST.MD":
+        raise ValueError("LATEST.md must point to a dated handoff, not itself.")
+    return target
+
+
+def continuity_health(root: Path, strict: bool = False) -> dict[str, Any]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    latest_relative = ""
+    memory_relative = MEMORY_RELATIVE.as_posix()
+    state: dict[str, Any] = {}
+    handoff_result: dict[str, Any] | None = None
+    current = snapshot(root, recent_limit=3)
+
+    try:
+        handoff = latest_handoff_path(root)
+        latest_relative = repo_relative(root, handoff)
+        handoff_result = verify_handoff(root, handoff, strict=False)
+        errors.extend(handoff_result["errors"])
+        warnings.extend(handoff_result["warnings"])
+    except ValueError as exc:
+        handoff = None
+        errors.append(str(exc))
+
+    state_path = root / STATE_RELATIVE
+    if not state_path.exists():
+        errors.append(f"Missing machine-readable checkpoint: {STATE_RELATIVE.as_posix()}")
+    else:
+        state = read_json_file(state_path)
+        if not state:
+            errors.append("STATE.json is not a valid JSON object.")
+
+    if state:
+        state_handoff = str(state.get("latest_handoff", ""))
+        if latest_relative and state_handoff != latest_relative:
+            errors.append("STATE.json latest_handoff does not match LATEST.md.")
+        memory_relative = str(state.get("project_memory") or memory_relative)
+        memory = ensure_within(root, root / memory_relative)
+        memory_result = verify_project_memory(root, memory, strict=False)
+        errors.extend(memory_result["errors"])
+        warnings.extend(memory_result["warnings"])
+
+        digests = state.get("digests") if isinstance(state.get("digests"), dict) else {}
+        if handoff is not None and handoff.exists():
+            expected = str(digests.get("handoff_sha256") or "")
+            if expected != sha256_file(handoff):
+                errors.append("The linked handoff changed after the saved checkpoint.")
+        if memory.exists():
+            expected = str(digests.get("project_memory_sha256") or "")
+            if expected != sha256_file(memory):
+                errors.append("PROJECT_MEMORY.md changed after the saved checkpoint.")
+
+        saved_git = state.get("git") if isinstance(state.get("git"), dict) else {}
+        if saved_git.get("branch") != current["git"]["branch"]:
+            warnings.append("Current branch differs from the saved checkpoint.")
+        saved_head = str(saved_git.get("head") or "")
+        current_head = current["git"]["head"]
+        if saved_head != current_head and not continuity_only_git_delta(
+            root, saved_head, current_head
+        ):
+            warnings.append("Current Git HEAD differs from the saved checkpoint.")
+        if saved_git.get("snapshot_sha256") != current["snapshot_sha256"]:
+            warnings.append("Current working-tree evidence differs from the saved checkpoint.")
+
+        entrypoints = state.get("entrypoints")
+        if not isinstance(entrypoints, list):
+            errors.append("STATE.json entrypoints must be a list.")
+        else:
+            valid_entrypoints = [item for item in entrypoints if isinstance(item, str)]
+            try:
+                paths = selected_entrypoint_paths(root, valid_entrypoints)
+            except KeyError as exc:
+                errors.append(f"STATE.json contains an unknown entrypoint: {exc.args[0]}")
+            else:
+                for path in paths:
+                    if not path.exists():
+                        errors.append(
+                            f"Saved agent entrypoint is missing: {repo_relative(root, path)}"
+                        )
+                        continue
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                    if text.count(MARKER_START) != 1 or text.count(MARKER_END) != 1:
+                        errors.append(
+                            f"Saved agent entrypoint has invalid continuity markers: {repo_relative(root, path)}"
+                        )
+
+    if strict and warnings:
+        errors.extend(f"Strict mode: {warning}" for warning in warnings)
+    status = "INVALID" if errors else ("STALE" if warnings else "READY")
+    return {
+        "ok": not errors,
+        "status": status,
+        "latest_handoff": latest_relative or None,
+        "project_memory": memory_relative,
+        "source_agent": state.get("source_agent") if state else None,
+        "target_agent": state.get("target_agent") if state else None,
+        "saved_at": state.get("captured_at") if state else None,
+        "current": {
+            "branch": current["git"]["branch"],
+            "head": current["git"]["head"],
+            "working_tree": current["git"]["working_tree"],
+            "snapshot_sha256": current["snapshot_sha256"],
+        },
+        "errors": list(dict.fromkeys(errors)),
+        "warnings": list(dict.fromkeys(warnings)),
+        "handoff_verification": handoff_result,
+    }
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
@@ -995,6 +1284,7 @@ def cmd_scaffold(args: argparse.Namespace) -> int:
     if out.exists() and not args.force:
         eprint(f"Refusing to overwrite existing handoff: {repo_relative(root, out)}")
         return 2
+    ensure_project_memory(root)
     out.parent.mkdir(parents=True, exist_ok=True)
     content = render_handoff(
         load_template(),
@@ -1027,22 +1317,18 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     if missing:
         eprint("Cannot refresh missing frontmatter keys: " + ", ".join(missing))
         return 2
+    ensure_project_memory(root)
     data = snapshot(root, args.recent_commits)
     replacements = {
+        "repo_reentry_version": str(VERSION),
         "updated_at": data["captured_at"],
+        "project_memory": MEMORY_RELATIVE.as_posix(),
         "git_branch": data["git"]["branch"],
         "git_head": data["git"]["head"],
         "working_tree": data["git"]["working_tree"],
         "snapshot_sha256": data["snapshot_sha256"],
     }
-    updated = text
-    for key, value in replacements.items():
-        updated = re.sub(
-            rf"(?m)^{re.escape(key)}:\s*.*$",
-            f'{key}: "{value}"',
-            updated,
-            count=1,
-        )
+    updated = upsert_frontmatter(text, replacements)
     atomic_write_text(handoff, updated)
     print(
         json.dumps(
@@ -1062,46 +1348,140 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 1
 
 
-def cmd_link(args: argparse.Namespace) -> int:
-    root = normalize_root(args.root)
-    handoff = ensure_within(root, root / args.handoff)
+def publish_handoff(
+    root: Path,
+    handoff: Path,
+    raw_entrypoints: str,
+    strict: bool,
+) -> tuple[int, dict[str, Any]]:
     handoff_dir = (root / "docs" / "ai-handoffs").resolve()
     try:
         handoff.relative_to(handoff_dir)
     except ValueError:
-        eprint("Handoff must be inside docs/ai-handoffs before linking.")
-        return 2
+        return 2, {"ok": False, "errors": ["Handoff must be inside docs/ai-handoffs before linking."]}
     if handoff.name.upper() == "LATEST.MD":
-        eprint("Link a dated handoff, not LATEST.md.")
-        return 2
+        return 2, {"ok": False, "errors": ["Link a dated handoff, not LATEST.md."]}
 
-    result = verify_handoff(root, handoff, args.strict)
+    result = verify_handoff(root, handoff, strict)
     if not result["ok"]:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 1
+        return 1, result
 
-    selected = resolve_entrypoints(root, args.entrypoints)
+    selected = resolve_entrypoints(root, raw_entrypoints)
     preflight_selected_entrypoints(root, selected)
-    latest_path = root / "docs" / "ai-handoffs" / "LATEST.md"
-    target_paths = [latest_path, *selected_entrypoint_paths(root, selected)]
+    latest_path = root / LATEST_RELATIVE
+    state_path = root / STATE_RELATIVE
+    target_paths = [latest_path, state_path, *selected_entrypoint_paths(root, selected)]
     preflight_target_paths(target_paths)
     backups = capture_file_backups(target_paths)
     try:
         latest = write_latest(root, handoff)
         update_selected_entrypoints(root, selected)
+        current = snapshot(root, recent_limit=3)
+        state = write_state(root, handoff, selected, current)
     except Exception:
         restore_file_backups(backups)
         raise
 
     result["latest"] = repo_relative(root, latest)
+    result["state"] = repo_relative(root, state)
     result["entrypoints"] = selected
+    return 0, result
+
+
+def cmd_link(args: argparse.Namespace) -> int:
+    root = normalize_root(args.root)
+    handoff = ensure_within(root, root / args.handoff)
+    code, result = publish_handoff(root, handoff, args.entrypoints, args.strict)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return code
+
+
+def cmd_switch(args: argparse.Namespace) -> int:
+    root = normalize_root(args.root)
+    handoff = ensure_within(root, root / args.handoff)
+    if not handoff.exists():
+        eprint(f"Handoff does not exist: {repo_relative(root, handoff)}")
+        return 2
+    original = handoff.read_bytes()
+    memory, memory_created = ensure_project_memory(root)
+    data = snapshot(root, args.recent_commits)
+    text = handoff.read_text(encoding="utf-8", errors="replace")
+    replacements = {
+        "repo_reentry_version": str(VERSION),
+        "updated_at": data["captured_at"],
+        "source_agent": args.source_agent,
+        "target_agent": args.target_agent,
+        "project_memory": repo_relative(root, memory),
+        "git_branch": data["git"]["branch"],
+        "git_head": data["git"]["head"],
+        "working_tree": data["git"]["working_tree"],
+        "snapshot_sha256": data["snapshot_sha256"],
+    }
+    try:
+        atomic_write_text(handoff, upsert_frontmatter(text, replacements))
+        code, result = publish_handoff(root, handoff, args.entrypoints, args.strict)
+        if code != 0:
+            atomic_write_bytes(handoff, original)
+            if memory_created and memory.exists():
+                memory.unlink()
+    except Exception:
+        atomic_write_bytes(handoff, original)
+        if memory_created and memory.exists():
+            memory.unlink()
+        raise
+    result["switch"] = {
+        "from": args.source_agent,
+        "to": args.target_agent,
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return code
+
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    root = normalize_root(args.root)
+    result = continuity_health(root, args.strict)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        lines = [
+            f"# Repo Reentry resume: {result['status']}",
+            "",
+            f"- Project memory: `{result['project_memory']}`",
+            f"- Active handoff: `{result['latest_handoff'] or '(missing)'}`",
+            f"- Saved switch: `{result['source_agent'] or '(unknown)'}` -> `{result['target_agent'] or '(any agent)'}`",
+            f"- Current branch: `{result['current']['branch']}`",
+            f"- Current HEAD: `{result['current']['head']}`",
+            f"- Working tree: `{result['current']['working_tree']}`",
+        ]
+        if result["errors"]:
+            lines.extend(["", "## Errors", ""])
+            lines.extend(f"- {item}" for item in result["errors"])
+        if result["warnings"]:
+            lines.extend(["", "## Stale or review-needed facts", ""])
+            lines.extend(f"- {item}" for item in result["warnings"])
+        if result["status"] != "INVALID":
+            lines.extend(
+                [
+                    "",
+                    "## Continue",
+                    "",
+                    "Read the project memory and active handoff in that order. Reconcile every stale warning against the repository, preserve documented constraints, then continue from the handoff's ordered next steps.",
+                ]
+            )
+        print("\n".join(lines).rstrip() + "\n")
+    return 0 if result["ok"] else 1
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    root = normalize_root(args.root)
+    result = continuity_health(root, args.strict)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["ok"] else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Create and verify durable AI repository handoffs."
+        description="Create, verify, switch, and resume durable AI repository memory."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -1151,6 +1531,40 @@ def build_parser() -> argparse.ArgumentParser:
     )
     link_parser.add_argument("--strict", action="store_true")
     link_parser.set_defaults(func=cmd_link)
+
+    switch_parser = subparsers.add_parser(
+        "switch", help="Atomically checkpoint a completed handoff for another agent."
+    )
+    switch_parser.add_argument("--root", default=".", help="Repository root.")
+    switch_parser.add_argument("--handoff", required=True, help="Dated handoff path.")
+    switch_parser.add_argument("--source-agent", required=True, help="Agent handing off.")
+    switch_parser.add_argument("--target-agent", default="Any next agent")
+    switch_parser.add_argument(
+        "--entrypoints",
+        default="auto",
+        help=(
+            "Comma-separated adapters: auto,all,none,agents,claude,copilot,"
+            "cursor,windsurf,cline,opencode,generic."
+        ),
+    )
+    switch_parser.add_argument("--strict", action="store_true")
+    switch_parser.add_argument("--recent-commits", type=int, default=8)
+    switch_parser.set_defaults(func=cmd_switch)
+
+    resume_parser = subparsers.add_parser(
+        "resume", help="Validate and summarize the latest saved agent checkpoint."
+    )
+    resume_parser.add_argument("--root", default=".", help="Repository root.")
+    resume_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    resume_parser.add_argument("--strict", action="store_true")
+    resume_parser.set_defaults(func=cmd_resume)
+
+    doctor_parser = subparsers.add_parser(
+        "doctor", help="Audit memory, handoff, state, and agent entrypoints."
+    )
+    doctor_parser.add_argument("--root", default=".", help="Repository root.")
+    doctor_parser.add_argument("--strict", action="store_true")
+    doctor_parser.set_defaults(func=cmd_doctor)
     return parser
 
 

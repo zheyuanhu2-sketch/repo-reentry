@@ -6,7 +6,7 @@ Use this contract when composing or reviewing a Repo Reentry document.
 
 ```yaml
 ---
-repo_reentry_version: 1
+repo_reentry_version: 2
 created_at: 2026-07-16T21:00:00+08:00
 updated_at: 2026-07-16T21:00:00+08:00
 source_agent: Any AI coding agent
@@ -16,10 +16,11 @@ git_branch: main
 git_head: 0123456789ab
 working_tree: dirty
 snapshot_sha256: <sha256>
+project_memory: docs/ai-handoffs/PROJECT_MEMORY.md
 ---
 ```
 
-Keep `repo_root` repository-relative. Update `updated_at`, Git metadata, and the snapshot hash whenever the handoff is materially revised.
+Keep `repo_root` and `project_memory` repository-relative. Update `updated_at`, Git metadata, and the snapshot hash whenever the handoff is materially revised. Keep long-lived facts in project memory and active task state in this handoff.
 
 ## Required sections
 

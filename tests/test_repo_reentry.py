@@ -104,6 +104,14 @@ class RepoReentryTests(unittest.TestCase):
         )
         text = text.replace(" - not run", " - passed")
         path.write_text(text, encoding="utf-8", newline="\n")
+        memory = self.repo / "docs/ai-handoffs/PROJECT_MEMORY.md"
+        memory_text = memory.read_text(encoding="utf-8")
+        memory_text = re.sub(
+            r"<!-- REPO_REENTRY_MEMORY_FILL:[\s\S]*?-->",
+            "Repository evidence: durable fixture context. None known.",
+            memory_text,
+        )
+        memory.write_text(memory_text, encoding="utf-8", newline="\n")
         self.cli(
             "refresh",
             "--root",
@@ -144,6 +152,18 @@ class RepoReentryTests(unittest.TestCase):
             payload["errors"],
         )
 
+    def test_scaffold_creates_v2_project_memory(self) -> None:
+        handoff = self.scaffold("project-memory")
+        text = handoff.read_text(encoding="utf-8")
+        self.assertIn("repo_reentry_version: 2", text)
+        self.assertIn(
+            'project_memory: "docs/ai-handoffs/PROJECT_MEMORY.md"',
+            text,
+        )
+        memory = self.repo / "docs/ai-handoffs/PROJECT_MEMORY.md"
+        self.assertTrue(memory.exists())
+        self.assertIn("## Architecture and invariants", memory.read_text(encoding="utf-8"))
+
     def test_handoff_only_artifacts_do_not_make_project_state_dirty(self) -> None:
         self.scaffold("continuity-only")
         result = self.cli("inspect", "--root", ".", "--json")
@@ -166,6 +186,7 @@ class RepoReentryTests(unittest.TestCase):
 
         self.assertTrue((self.repo / "AGENTS.md").exists())
         self.assertTrue((self.repo / "docs/ai-handoffs/LATEST.md").exists())
+        self.assertTrue((self.repo / "docs/ai-handoffs/STATE.json").exists())
         self.assertTrue((self.repo / ".cursor/rules/repo-reentry.mdc").exists())
         claude_text = (self.repo / "CLAUDE.md").read_text(encoding="utf-8")
         self.assertIn(
@@ -176,6 +197,89 @@ class RepoReentryTests(unittest.TestCase):
         self.assertIn(
             "Keep this rule.",
             (self.repo / ".cursor/rules/project.mdc").read_text(encoding="utf-8"),
+        )
+
+    def test_resume_is_ready_then_detects_stale_work(self) -> None:
+        handoff = self.scaffold("resume-ready")
+        self.complete_handoff(handoff)
+        relative = handoff.relative_to(self.repo).as_posix()
+        self.cli("link", "--root", ".", "--handoff", relative)
+
+        ready = self.cli("resume", "--root", ".", "--json")
+        ready_payload = json.loads(ready.stdout)
+        self.assertEqual(ready_payload["status"], "READY")
+        self.assertEqual(ready_payload["latest_handoff"], relative)
+
+        self.write("new-work.py", "print('new')\n")
+        stale = self.cli("resume", "--root", ".", "--json")
+        stale_payload = json.loads(stale.stdout)
+        self.assertEqual(stale_payload["status"], "STALE")
+        self.assertTrue(
+            any("working-tree evidence differs" in item for item in stale_payload["warnings"])
+        )
+
+    def test_switch_updates_agents_and_machine_checkpoint(self) -> None:
+        handoff = self.scaffold("agent-switch")
+        self.complete_handoff(handoff)
+        relative = handoff.relative_to(self.repo).as_posix()
+        switched = self.cli(
+            "switch",
+            "--root",
+            ".",
+            "--handoff",
+            relative,
+            "--source-agent",
+            "Claude Code",
+            "--target-agent",
+            "Codex",
+        )
+        payload = json.loads(switched.stdout)
+        self.assertEqual(payload["switch"], {"from": "Claude Code", "to": "Codex"})
+        state = json.loads(
+            (self.repo / "docs/ai-handoffs/STATE.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(state["source_agent"], "Claude Code")
+        self.assertEqual(state["target_agent"], "Codex")
+        resumed = json.loads(self.cli("resume", "--root", ".", "--json").stdout)
+        self.assertEqual(resumed["status"], "READY")
+
+    def test_resume_accepts_continuity_only_commit_after_checkpoint(self) -> None:
+        handoff = self.scaffold("portable-checkpoint")
+        self.complete_handoff(handoff)
+        relative = handoff.relative_to(self.repo).as_posix()
+        self.cli(
+            "switch",
+            "--root",
+            ".",
+            "--handoff",
+            relative,
+            "--source-agent",
+            "Agent A",
+            "--target-agent",
+            "Agent B",
+        )
+        self.git("add", "AGENTS.md", "CLAUDE.md", ".cursor", "docs/ai-handoffs")
+        self.git("commit", "-m", "chore: save agent checkpoint")
+
+        resumed = json.loads(self.cli("resume", "--root", ".", "--json").stdout)
+        self.assertEqual(resumed["status"], "READY")
+        self.assertEqual(resumed["warnings"], [])
+
+    def test_doctor_detects_memory_changed_after_checkpoint(self) -> None:
+        handoff = self.scaffold("memory-digest")
+        self.complete_handoff(handoff)
+        relative = handoff.relative_to(self.repo).as_posix()
+        self.cli("link", "--root", ".", "--handoff", relative)
+        memory = self.repo / "docs/ai-handoffs/PROJECT_MEMORY.md"
+        with memory.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write("\nDurable decision added without checkpoint.\n")
+        doctor = self.cli("doctor", "--root", ".", check=False)
+        payload = json.loads(doctor.stdout)
+        self.assertEqual(doctor.returncode, 1)
+        self.assertEqual(payload["status"], "INVALID")
+        self.assertIn(
+            "PROJECT_MEMORY.md changed after the saved checkpoint.",
+            payload["errors"],
         )
 
     def test_standalone_adapter_preserves_existing_content(self) -> None:
@@ -406,6 +510,10 @@ class RepoReentryTests(unittest.TestCase):
             text = (ROOT / readme).read_text(encoding="utf-8")
             self.assertNotIn("<your-github-user>", text)
             self.assertIn("zheyuanhu2-sketch/repo-reentry", text)
+        self.assertTrue((ROOT / "repo-reentry/scripts/repo-reentry.ps1").exists())
+        self.assertTrue((ROOT / "repo-reentry/scripts/repo-reentry").exists())
+        self.assertTrue((ROOT / "repo-reentry/assets/project-memory-template.md").exists())
+        self.assertTrue((ROOT / "repo-reentry/references/memory-contract.md").exists())
 
 
 if __name__ == "__main__":

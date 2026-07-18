@@ -1,4 +1,4 @@
 interface:
   display_name: "Repo Reentry"
-  short_description: "Create safe agent-neutral repo handoffs"
-  default_prompt: "Use $repo-reentry to save verified repository state so any next agent can continue without the previous chat."
+  short_description: "Switch AI agents without losing project memory"
+  default_prompt: "Use $repo-reentry to checkpoint this repository so I can switch agents and resume without losing project context."

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="560" viewBox="0 0 1400 560" role="img" aria-labelledby="title desc">
   <title id="title">Repo Reentry</title>
-  <desc id="desc">Agent-neutral repository handoffs from one AI coding agent to any next agent.</desc>
+  <desc id="desc">Durable project memory for switching between any AI coding agents.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0A0E17"/>
@@ -30,22 +30,22 @@
   </g>
 
   <text x="92" y="205" fill="#F4F8FF" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="88" font-weight="700" letter-spacing="-4">Repo Reentry</text>
-  <text x="96" y="255" fill="#9EB1CC" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="25">One repository. Any agent. No context retelling.</text>
+  <text x="96" y="255" fill="#9EB1CC" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="25">Switch agents. Keep the project brain.</text>
 
   <g transform="translate(95 329)">
     <rect width="208" height="78" rx="18" fill="#101B2A" stroke="#2A3C58"/>
     <circle cx="40" cy="39" r="16" fill="#7CFFB2" opacity=".18"/>
     <circle cx="40" cy="39" r="6" fill="#7CFFB2"/>
     <text x="71" y="34" fill="#F4F8FF" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18" font-weight="650">Agent A</text>
-    <text x="71" y="57" fill="#8194B0" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13">write state</text>
+    <text x="71" y="57" fill="#8194B0" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13">checkpoint</text>
   </g>
 
   <g transform="translate(376 329)">
     <rect width="268" height="78" rx="18" fill="#101B2A" stroke="#2A3C58"/>
     <path d="M33 25 h31 l9 9 v23 H33z" fill="#63A8FF" opacity=".16" stroke="#63A8FF"/>
     <path d="M64 25 v10 h10" fill="none" stroke="#63A8FF"/>
-    <text x="94" y="34" fill="#F4F8FF" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18" font-weight="650">LATEST.md</text>
-    <text x="94" y="57" fill="#8194B0" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13">verified handoff</text>
+    <text x="94" y="34" fill="#F4F8FF" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18" font-weight="650">PROJECT MEMORY</text>
+    <text x="94" y="57" fill="#8194B0" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13">handoff + state digests</text>
   </g>
 
   <g transform="translate(718 329)">
@@ -53,7 +53,7 @@
     <circle cx="40" cy="39" r="16" fill="#63A8FF" opacity=".18"/>
     <circle cx="40" cy="39" r="6" fill="#63A8FF"/>
     <text x="71" y="34" fill="#F4F8FF" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18" font-weight="650">Any Agent</text>
-    <text x="71" y="57" fill="#8194B0" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13">verify + resume</text>
+    <text x="71" y="57" fill="#8194B0" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13">resume READY</text>
   </g>
 
   <path d="M308 368 H356" stroke="url(#line)" stroke-width="4" stroke-linecap="round" filter="url(#glow)"/>

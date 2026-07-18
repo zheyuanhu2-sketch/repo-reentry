@@ -29,3 +29,12 @@ jobs:
 
       - name: Test
         run: python -m unittest discover -s tests -v
+
+      - name: Smoke test POSIX launcher
+        if: runner.os != 'Windows'
+        run: sh repo-reentry/scripts/repo-reentry inspect --root . --json
+
+      - name: Smoke test Windows launcher
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File repo-reentry/scripts/repo-reentry.ps1 inspect --root . --json

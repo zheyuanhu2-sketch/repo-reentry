@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>不用再向每一个 AI 编程 Agent 重新解释整个项目。</strong>
+  <strong>自由切换 AI 编程 Agent，不丢项目记忆。</strong>
 </p>
 
 <p align="center">
@@ -15,89 +15,66 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="#安装">安装</a> ·
-  <a href="#工作方式">工作方式</a> ·
-  <a href="#安全边界">安全边界</a>
+  <a href="#项目记忆层">项目记忆层</a> ·
+  <a href="#安全边界">安全边界</a> ·
+  <a href="https://github.com/zheyuanhu2-sketch/repo-reentry/releases/download/v0.2.0/repo-reentry-v0.2.0-demo.mp4">观看 30 秒介绍视频</a>
 </p>
 
 # Repo Reentry
 
-Repo Reentry 是一个与具体产品无关的通用 Skill。它把当前工作的真实状态写进项目文件，让任务可以从 Claude Code 无缝交给 Codex，也可以交给 Cursor、Copilot、Windsurf、Cline、OpenCode 或任何能读取仓库文件的 Agent。
+Repo Reentry 是一个与具体产品无关的通用 Skill。它把项目上下文从某个模型的聊天窗口中移出来，写入经过验证的仓库文件。这样任务可以在 Claude Code、Codex、Hermes Agent、Cursor、Copilot、Windsurf、Cline、OpenCode、其他 Agent 或新会话之间切换，不需要用户重新讲一遍项目。
 
-它会记录：
+v0.2 新增了真正的项目记忆层和原子切换流程：
 
-- 当前目标和准确停止点
-- 已验证完成、部分完成和未开始的工作
-- 重要决策及原因
-- 修改或调查过的文件
-- 实际运行过的测试命令和结果
-- 已知错误、警告和临时方案
-- 用户约束和禁止修改区域
-- 仍需决定的问题
-- 接下来 3-7 个具体步骤
-- 可以直接复制给下一个 Agent 的恢复提示词
+- `PROJECT_MEMORY.md` 保存跨任务仍然有效的架构、规范、长期决策和用户约束。
+- 带日期的 handoff 保存当前目标、准确停止点、验证证据、失败和下一步。
+- `STATE.json` 用 Git 状态和文件摘要绑定最新交接与长期记忆。
+- `switch` 在当前 Agent 离开前原子化生成 checkpoint。
+- `resume` 在新 Agent 修改代码前给出 `READY`、`STALE` 或 `INVALID`。
+- `doctor` 检查稳定指针、摘要、适配器、占位符和疑似秘密。
 
-唯一稳定入口是：
-
-```text
-docs/ai-handoffs/LATEST.md
-```
-
-各种 Agent 的配置文件只是入口适配器，不是事实来源。
-
-## 使用效果
+## 为什么需要它
 
 以前：
 
 ```text
-用户重新解释整个项目 -> 新 Agent 猜哪些信息已经过期
+Agent A 知道项目 -> 会话结束 -> Agent B 猜测 -> 用户重新解释
 ```
 
 现在：
 
 ```text
-Agent A -> 把经过验证的状态写进仓库
-        -> 更新 LATEST.md 和已检测到的 Agent 入口
-Agent B -> 读取仓库、核对 Git 状态、继续工作
+Agent A -> 长期项目记忆 + 当前任务交接 + 可验证 checkpoint
+Agent B -> resume -> 核对过期事实 -> 继续工作
 ```
 
 用户只需要说：
 
 ```text
-继续这个仓库，先读 AGENTS.md 和 docs/ai-handoffs/LATEST.md。
+继续这个仓库。先读 AGENTS.md，然后运行 Repo Reentry resume。
 ```
 
-### 实际保存的内容
+## 项目记忆层
 
-```markdown
-## Current objective
-完成 OAuth 回调加固，但不改变 connector 抽象。
+Repo Reentry 有意把长期知识和当前任务状态分开：
 
-## Completed
-- 已验证 `app/api/auth/callback/route.ts` 中的 PKCE 和 signed-state 检查。
-- 已在 `tests/oauth-callback.test.ts` 增加回归测试。
+| 文件 | 作用 | 什么时候更新 |
+|---|---|---|
+| `docs/ai-handoffs/PROJECT_MEMORY.md` | 产品定位、架构、不变量、工作规范、长期决策、用户偏好 | 一个事实应跨多个任务继续使用时 |
+| `docs/ai-handoffs/YYYY-MM-DD-topic.md` | 当前目标、已完成/部分完成、验证、失败、约束、下一步 | 当前任务推进时 |
+| `docs/ai-handoffs/LATEST.md` | 始终指向一个当前交接文档 | 目标或工作所有权变化时 |
+| `docs/ai-handoffs/STATE.json` | Git 状态、文件摘要、来源/目标 Agent、适配器 | 发布一次切换 checkpoint 时 |
 
-## Verification evidence
-- 通过：`pnpm lint`
-- 通过：`pnpm test -- oauth-callback`
-- 未运行：生产部署 smoke test
-
-## Next steps
-1. 运行生产构建。
-2. 在 staging origin 验证回调。
-3. 两项检查都通过后再提交。
-```
-
-下一个 Agent 得到的是事实、证据和边界，而不是一句模糊的“继续做认证”。
+这能避免一种常见问题：把永久架构规则和临时任务笔记混在一起，最后两者都不再可信。
 
 ## 支持的 Agent
 
-交接合同适用于任何能读取项目文件的 Agent。
-
-Repo Reentry 可自动适配：
+只要 Agent 能读取仓库文件，就能使用这套事实源。Repo Reentry 可以安全维护这些入口，同时保留文件中不属于它的原有内容：
 
 | Agent 生态 | 入口文件 |
 |---|---|
 | 通用 Agent / Codex 兼容 | `AGENTS.md` |
+| Hermes Agent | `AGENTS.md` |
 | Claude Code | `CLAUDE.md` |
 | GitHub Copilot | `.github/copilot-instructions.md` |
 | Cursor | `.cursor/rules/repo-reentry.mdc` |
@@ -106,11 +83,11 @@ Repo Reentry 可自动适配：
 | OpenCode | `.opencode/AGENTS.md` |
 | 通用规则目录 | `.agents/rules/repo-reentry.md` |
 
-默认 `auto` 模式始终维护 `AGENTS.md`，并只更新仓库中已经存在的工具入口，避免无意义地制造配置文件。需要时可用 `all` 模式创建全部适配器。
+默认 `auto` 模式始终维护 `AGENTS.md`，并只更新仓库中已经存在的其他 Agent 生态。需要时可以用 `all` 生成全部适配器。
 
 ## 安装
 
-### 使用 Skills 安装器
+使用 Skills 安装器全局安装：
 
 ```bash
 npx skills add zheyuanhu2-sketch/repo-reentry --skill repo-reentry -g
@@ -122,94 +99,110 @@ npx skills add zheyuanhu2-sketch/repo-reentry --skill repo-reentry -g
 npx skills add zheyuanhu2-sketch/repo-reentry --skill repo-reentry --agent '*' -g -y
 ```
 
-### 手动安装
+也可以手动把 `repo-reentry/` 复制到 Agent 使用的 Skills 目录。Skill 遵循通用 `SKILL.md` 结构，只依赖 Python 3.10+ 标准库。
 
-把 `repo-reentry/` 文件夹复制到 Agent 使用的 Skills 目录，例如：
+建议 Agent 使用自带启动器，不再自行猜测 Python 路径：
 
-```text
-~/.codex/skills/repo-reentry
+```powershell
+# Windows：自动寻找真实 Python 3.10+，并排除 Microsoft Store 占位符
+powershell -NoProfile -ExecutionPolicy Bypass -File repo-reentry/scripts/repo-reentry.ps1 inspect --root .
 ```
 
-Skill 使用通用 `SKILL.md` 结构，脚本只依赖 Python 3.10+ 标准库。如果 Windows 的 `python` 命令是 Microsoft Store 占位符，请使用实际 Python 路径或 `py -3`。
+```bash
+# macOS / Linux
+sh repo-reentry/scripts/repo-reentry inspect --root .
+```
 
 ## 快速使用
 
-在一个重要工作阶段结束时说：
+对当前 Agent 说：
 
 ```text
-使用 $repo-reentry 把当前项目状态写进仓库，让任何其他 Agent 都能继续，不需要我重新解释。
+使用 $repo-reentry 为这个项目生成 checkpoint，让我可以切换到其他 Agent 而不丢上下文。
 ```
 
-Skill 会：
+Skill 会检查仓库，创建或更新长期项目记忆与当前 handoff，验证两者，然后运行：
 
-1. 检查仓库和 Git 事实
-2. 创建带日期的交接文档
-3. 结合当前对话和仓库证据填写内容
-4. 拒绝未完成占位符和疑似秘密信息
-5. 验证 Git 元数据和必需章节
-6. 发布 `LATEST.md`
-7. 更新通用入口和已检测到的工具适配器
-
-在另一个 Agent 中继续时说：
-
-```text
-继续这个仓库。先读项目的 Agent 指令和 docs/ai-handoffs/LATEST.md，核对可能过期的信息，然后从下一步继续。
+```bash
+python repo-reentry/scripts/repo_reentry.py switch \
+  --root . \
+  --handoff docs/ai-handoffs/2026-07-18-auth-refactor.md \
+  --source-agent "Claude Code" \
+  --target-agent "Codex"
 ```
 
-## 工作方式
+接手的 Agent 运行：
 
-```mermaid
-flowchart LR
-    A["当前 Agent<br/>拥有对话上下文"] --> B["检查仓库<br/>Git、文件、命令"]
-    B --> C["日期交接文档<br/>docs/ai-handoffs/YYYY-MM-DD-topic.md"]
-    C --> D["验证<br/>证据、占位符、秘密、时效"]
-    D --> E["LATEST.md<br/>稳定事实入口"]
-    E --> F["AGENTS.md + 已检测适配器"]
-    F --> G["任意下一个 Agent<br/>核对后继续"]
+```bash
+python repo-reentry/scripts/repo_reentry.py resume --root .
 ```
 
-脚本提供五个命令：
+状态含义：
+
+- `READY`：handoff、项目记忆、适配器、摘要和当前仓库证据一致。
+- `STALE`：保存的连续性文件有效，但分支、HEAD 或工作区已经变化，需要核对。
+- `INVALID`：稳定指针、摘要、必需章节、适配器或安全检查失败。
+
+`READY` 只代表仓库内 checkpoint 一致，不代表部署或外部系统一定是最新状态。
+
+如果记忆需要跟随 push 或 fresh clone，请在 `switch` 后提交生成的连续性文件。只包含 Repo Reentry 已知连续性路径的后续提交仍会保持同一个 `READY` checkpoint；如果该提交同时包含业务代码，则会正确变成 `STALE`。
+
+## 已验证的跨 Agent 测试
+
+v0.2 在一个全新 Git 仓库中完成了真实的 **Hermes Agent → Codex → Hermes Agent** 往返测试。Hermes 完成并提交第一阶段功能，37 项测试通过；Codex 只读取仓库文件恢复上下文，完成第二阶段功能，测试增加到 44 项；Hermes 再次接手 Codex 的 checkpoint，`resume` 返回 `READY`，`doctor` 为 0 error / 0 warning，并独立重跑 44 项测试全部通过。只包含连续性文件的 checkpoint 提交也按设计保持 `READY`。
+
+这证明了上述场景中的 Hermes/Codex 路径和仓库协议，不代表所有 Agent、模型服务商与项目形态都已经完成测试。
+
+## 核心命令
 
 ```bash
 python repo-reentry/scripts/repo_reentry.py inspect --root .
 python repo-reentry/scripts/repo_reentry.py scaffold --root . --topic auth-refactor
-python repo-reentry/scripts/repo_reentry.py refresh --root . --handoff docs/ai-handoffs/2026-07-16-auth-refactor.md
-python repo-reentry/scripts/repo_reentry.py verify --root . --handoff docs/ai-handoffs/2026-07-16-auth-refactor.md
-python repo-reentry/scripts/repo_reentry.py link --root . --handoff docs/ai-handoffs/2026-07-16-auth-refactor.md
+python repo-reentry/scripts/repo_reentry.py refresh --root . --handoff <handoff>
+python repo-reentry/scripts/repo_reentry.py verify --root . --handoff <handoff>
+python repo-reentry/scripts/repo_reentry.py switch --root . --handoff <handoff> \
+  --source-agent "Agent A" --target-agent "Agent B"
+python repo-reentry/scripts/repo_reentry.py resume --root .
+python repo-reentry/scripts/repo_reentry.py doctor --root .
+python repo-reentry/scripts/repo_reentry.py link --root . --handoff <handoff>
 ```
 
 公开仓库、受监管项目、安全项目或发布流程建议使用 `--strict`。
 
 ## 安全边界
 
-- 检查阶段只读
-- 交接文档默认使用仓库相对路径
-- 拒绝常见 Token、密码和私钥格式
-- 有未填写占位符时验证失败
+- `inspect` 和 `resume` 只读
+- 拒绝常见 Token、私钥、秘密赋值和带凭证连接 URL
+- 不读取 `.env` 值和密钥文件内容
+- 脏文件内容摘要会排除敏感路径
+- 未完成的 handoff 或 project memory 占位符会导致验证失败
+- 所有输出路径必须位于仓库内
 - 只修改 Agent 指令文件中的受控标记块
-- 验证通过前不会发布 `LATEST.md`
+- `switch` 在写入前预检，失败时回滚
 - 不会自动提交、推送、部署或发送外部消息
-- 只从 `.env.example` 等示例文件提取变量名，不读取 `.env` 值
 
-正则检查只能作为安全网。提交前仍应人工检查最终 Git diff。
+正则检查只是安全网，不是绝对证明。提交前仍应检查最终 Git diff。
 
 ## 开发与验证
 
 ```bash
+python -m py_compile repo-reentry/scripts/repo_reentry.py
 python -m unittest discover -s tests -v
+python /path/to/skill-creator/scripts/quick_validate.py repo-reentry
 ```
+
+CI 会在 Windows 与 Linux 的 Python 3.10、3.12、3.13 上运行。
 
 ## 设计原则
 
-- Agent 中立，而不是绑定某个产品
-- 证据优先，而不是凭对话记忆总结
-- 项目文件优先，而不是依赖旧聊天
-- 区分 implemented、verified、committed、pushed、deployed、released
-- 对现有 Agent 指令做安全、有限、可重复的修改
-- 恢复提示词要短，持久交接内容要完整
+- 与 Agent 产品无关的事实源
+- 长期记忆与当前状态分离
+- 证据优先于叙述
+- 项目文件优先于聊天记忆
+- 用精确状态词代替模糊的“完成”
+- 对 Agent 入口做有限、可逆的修改
+- 给用户短提示，给仓库完整上下文
 
 ## 许可证
 
-MIT
-
-欢迎贡献。请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [SECURITY.md](SECURITY.md)。
+MIT。欢迎贡献，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [SECURITY.md](SECURITY.md)。

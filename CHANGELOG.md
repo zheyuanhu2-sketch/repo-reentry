@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.2.0 - 2026-07-18
+
+- add durable `PROJECT_MEMORY.md` separate from active task handoffs
+- add machine-readable `STATE.json` with Git, handoff, memory, and adapter digests
+- add atomic `switch` command with preflight and rollback
+- add read-only `resume` status: `READY`, `STALE`, or `INVALID`
+- add `doctor` audit for stable pointers, digests, adapters, placeholders, and likely secrets
+- migrate v1 handoffs to v2 during refresh while retaining legacy verification support
+- fix porcelain Git status parsing for modified tracked files
+- add Windows and POSIX launchers so agents do not have to discover Python paths
+- repair Chinese README encoding and document the cross-agent memory model
+- keep `READY` after a Git commit that contains only Repo Reentry continuity files
+- verify a real Hermes Agent -> Codex -> Hermes Agent round trip with `READY`, a clean `doctor`, and 44 passing project tests
+
 ## v0.1.1 - 2026-07-16
 
 - detect content changes within the same dirty or untracked path

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Stop re-explaining your repository to every AI coding agent.</strong>
+  <strong>Switch AI coding agents without losing the project's memory.</strong>
 </p>
 
 <p align="center">
@@ -15,89 +15,66 @@
 <p align="center">
   <a href="README.zh-CN.md">中文</a> ·
   <a href="#install">Install</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#safety">Safety</a>
+  <a href="#the-memory-layer">Memory layer</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="https://github.com/zheyuanhu2-sketch/repo-reentry/releases/download/v0.2.0/repo-reentry-v0.2.0-demo.mp4">Watch the 30-second demo</a>
 </p>
 
 # Repo Reentry
 
-Repo Reentry is an agent-neutral Skill that writes the state of ongoing work into the repository itself. A task can move from Claude Code to Codex, Cursor, Copilot, Windsurf, Cline, OpenCode, or a fresh session without making the user repeat the context.
+Repo Reentry is an agent-neutral Skill that moves project context out of one model's chat window and into verified repository files. Work can move between Claude Code, Codex, Hermes Agent, Cursor, Copilot, Windsurf, Cline, OpenCode, another agent, or a fresh session without making the user narrate the project again.
 
-It records:
+Version 0.2 adds a durable project-memory layer and atomic agent switching:
 
-- the current objective and exact stopping point
-- verified completed work versus partial work
-- decisions and reasons
-- changed or investigated files
-- exact test commands and outcomes
-- known failures and warnings
-- user constraints and do-not-touch areas
-- open decisions
-- the next 3-7 concrete steps
-- a copy-paste reactivation prompt
+- `PROJECT_MEMORY.md` preserves architecture, conventions, durable decisions, and user constraints across tasks.
+- dated handoffs preserve the active objective, exact stopping point, evidence, failures, and next steps.
+- `STATE.json` binds the latest handoff and project memory to Git state and file digests.
+- `switch` checkpoints the current agent atomically.
+- `resume` reports `READY`, `STALE`, or `INVALID` before the next agent edits.
+- `doctor` audits pointers, digests, adapters, placeholders, and likely secrets.
 
-The stable source of truth is always:
-
-```text
-docs/ai-handoffs/LATEST.md
-```
-
-Tool-specific instruction files are small adapters, never the source of truth.
-
-## Why this is useful
+## Why this exists
 
 Without Repo Reentry:
 
 ```text
-User -> explains the whole project again -> next agent guesses what is stale
+Agent A knows the project -> chat ends -> Agent B guesses -> user explains it again
 ```
 
 With Repo Reentry:
 
 ```text
-Agent A -> writes verified state into the repo
-        -> updates LATEST.md and detected agent entrypoints
-Agent B -> reads the repo, checks Git state, continues
+Agent A -> durable project memory + active handoff + verified checkpoint
+Agent B -> resume -> reconcile stale facts -> continue
 ```
 
 The user only needs to say:
 
 ```text
-Continue this repository. Read AGENTS.md and docs/ai-handoffs/LATEST.md first.
+Continue this repository. Read AGENTS.md, then run Repo Reentry resume.
 ```
 
-### What gets preserved
+## The memory layer
 
-```markdown
-## Current objective
-Finish OAuth callback hardening without changing the connector abstraction.
+Repo Reentry deliberately separates long-lived knowledge from active task state:
 
-## Completed
-- Verified PKCE and signed-state checks in `app/api/auth/callback/route.ts`.
-- Added regression coverage in `tests/oauth-callback.test.ts`.
+| File | Purpose | Changes when |
+|---|---|---|
+| `docs/ai-handoffs/PROJECT_MEMORY.md` | Product identity, architecture, invariants, conventions, durable decisions, user preferences | A fact should survive multiple tasks |
+| `docs/ai-handoffs/YYYY-MM-DD-topic.md` | Current objective, completed/partial work, evidence, failures, constraints, next steps | The active task moves |
+| `docs/ai-handoffs/LATEST.md` | Stable pointer to one active handoff | Ownership or active objective changes |
+| `docs/ai-handoffs/STATE.json` | Machine-readable Git state, file digests, source/target agent, adapters | A switch checkpoint is published |
 
-## Verification evidence
-- Passed: `pnpm lint`
-- Passed: `pnpm test -- oauth-callback`
-- Not run: production deployment smoke test
-
-## Next steps
-1. Run the production build.
-2. Verify the callback against the staging origin.
-3. Commit only after both checks pass.
-```
-
-The next agent receives facts, evidence, and limits instead of a vague "continue the auth work."
+This prevents a common failure mode: mixing permanent architecture rules with temporary task notes until neither can be trusted.
 
 ## Supported agents
 
-The handoff contract works with any agent that can read project files.
-
-Repo Reentry can automatically adapt existing entrypoints for:
+The source of truth works with any agent that can read repository files. Repo Reentry can maintain these entrypoints without replacing unrelated instructions:
 
 | Agent ecosystem | Entrypoint |
 |---|---|
 | Agent-neutral / Codex-compatible | `AGENTS.md` |
+| Hermes Agent | `AGENTS.md` |
 | Claude Code | `CLAUDE.md` |
 | GitHub Copilot | `.github/copilot-instructions.md` |
 | Cursor | `.cursor/rules/repo-reentry.mdc` |
@@ -106,11 +83,11 @@ Repo Reentry can automatically adapt existing entrypoints for:
 | OpenCode | `.opencode/AGENTS.md` |
 | Generic agent rules | `.agents/rules/repo-reentry.md` |
 
-Default `auto` mode always maintains `AGENTS.md` and only updates other adapters already detected in the repository. `all` mode can scaffold every supported adapter.
+Default `auto` mode always maintains `AGENTS.md` and updates only already-detected ecosystems. `all` can scaffold every supported adapter.
 
 ## Install
 
-### With the Skills installer
+Install globally with the Skills installer:
 
 ```bash
 npx skills add zheyuanhu2-sketch/repo-reentry --skill repo-reentry -g
@@ -122,99 +99,104 @@ Install it for every supported agent:
 npx skills add zheyuanhu2-sketch/repo-reentry --skill repo-reentry --agent '*' -g -y
 ```
 
-### Manual
+Manual installation also works: copy `repo-reentry/` into the Skills directory used by the agent. The Skill follows the portable `SKILL.md` convention and uses only the Python 3.10+ standard library.
 
-Copy `repo-reentry/` into the Skills directory used by your agent:
+Agents should use the bundled launchers instead of guessing a Python path:
 
-```text
-~/.codex/skills/repo-reentry
+```powershell
+# Windows: finds a real Python 3.10+ and rejects the Store placeholder
+powershell -NoProfile -ExecutionPolicy Bypass -File repo-reentry/scripts/repo-reentry.ps1 inspect --root .
 ```
 
-The folder follows the portable `SKILL.md` convention and uses only the Python 3.10+ standard library. On Windows systems where `python` is a Microsoft Store placeholder, invoke the actual installed Python executable or use `py -3`.
+```bash
+# macOS / Linux
+sh repo-reentry/scripts/repo-reentry inspect --root .
+```
 
 ## Quick start
 
-At the end of a substantial session:
+Ask the current agent:
 
 ```text
-Use $repo-reentry to save the current project state so any other agent can continue without me repeating context.
+Use $repo-reentry to checkpoint this project so I can switch to another agent without losing context.
 ```
 
-The Skill will:
-
-1. inspect repository and Git facts
-2. scaffold a dated handoff
-3. fill it from conversation plus repository evidence
-4. reject placeholders and likely secrets
-5. verify Git metadata and required sections
-6. publish `LATEST.md`
-7. update universal and detected agent entrypoints
-
-To resume elsewhere:
-
-```text
-Continue this repository. Read the project agent instructions and docs/ai-handoffs/LATEST.md, verify stale facts, then continue from the next steps.
-```
-
-## How it works
-
-```mermaid
-flowchart LR
-    A["Current agent<br/>conversation context"] --> B["Inspect repository<br/>Git, files, commands"]
-    B --> C["Dated handoff<br/>docs/ai-handoffs/YYYY-MM-DD-topic.md"]
-    C --> D["Verify<br/>evidence, placeholders, secrets, staleness"]
-    D --> E["LATEST.md<br/>stable source of truth"]
-    E --> F["AGENTS.md + detected adapters"]
-    F --> G["Any next agent<br/>verify, then continue"]
-```
-
-The bundled CLI has five commands:
+The Skill inspects the repository, creates or updates project memory and a dated handoff, verifies both, then runs:
 
 ```bash
+python repo-reentry/scripts/repo_reentry.py switch \
+  --root . \
+  --handoff docs/ai-handoffs/2026-07-18-auth-refactor.md \
+  --source-agent "Claude Code" \
+  --target-agent "Codex"
+```
+
+The receiving agent runs:
+
+```bash
+python repo-reentry/scripts/repo_reentry.py resume --root .
+```
+
+Status meanings:
+
+- `READY`: handoff, memory, adapters, digests, and current repository evidence agree.
+- `STALE`: saved continuity files are valid, but branch, HEAD, or working-tree evidence moved.
+- `INVALID`: a pointer, digest, required section, adapter, or safety check failed.
+
+`READY` is an internal consistency result, not proof that deployments or external systems are current.
+
+To carry memory through a push or fresh clone, commit the generated continuity files after `switch`. Repo Reentry recognizes a descendant commit containing only known continuity paths as the same `READY` checkpoint; a commit that also changes product code correctly becomes `STALE`.
+
+## Verified cross-agent test
+
+Version 0.2 was exercised in a fresh Git repository through a real **Hermes Agent → Codex → Hermes Agent** handoff. Hermes implemented and committed the first feature with 37 passing tests; Codex resumed only from repository files, added a second feature, and left 44 passing tests. Hermes then resumed the Codex checkpoint, received `READY`, passed `doctor` with zero errors and warnings, and independently reran all 44 tests. A continuity-only checkpoint commit also remained `READY` as designed.
+
+This proves the tested Hermes/Codex path and the repository protocol under that scenario. It is not a claim that every agent, model provider, or project shape has been tested.
+
+## Command surface
+
+```bash
+# Read-only repository facts
 python repo-reentry/scripts/repo_reentry.py inspect --root .
 
-python repo-reentry/scripts/repo_reentry.py scaffold \
-  --root . \
-  --topic auth-refactor \
-  --source-agent "Claude Code" \
-  --target-agent "Any next agent"
+# Create active handoff and first project-memory scaffold
+python repo-reentry/scripts/repo_reentry.py scaffold --root . --topic auth-refactor
 
-python repo-reentry/scripts/repo_reentry.py refresh \
-  --root . \
-  --handoff docs/ai-handoffs/2026-07-16-auth-refactor.md
+# Refresh Git and snapshot metadata; migrates v1 handoffs to v2
+python repo-reentry/scripts/repo_reentry.py refresh --root . --handoff <handoff>
 
-python repo-reentry/scripts/repo_reentry.py verify \
-  --root . \
-  --handoff docs/ai-handoffs/2026-07-16-auth-refactor.md
+# Validate content, staleness, paths, placeholders, and likely secrets
+python repo-reentry/scripts/repo_reentry.py verify --root . --handoff <handoff>
 
-python repo-reentry/scripts/repo_reentry.py link \
-  --root . \
-  --handoff docs/ai-handoffs/2026-07-16-auth-refactor.md
+# Atomically checkpoint an agent switch
+python repo-reentry/scripts/repo_reentry.py switch --root . --handoff <handoff> \
+  --source-agent "Agent A" --target-agent "Agent B"
+
+# Validate and summarize the saved checkpoint
+python repo-reentry/scripts/repo_reentry.py resume --root .
+
+# Audit every continuity artifact
+python repo-reentry/scripts/repo_reentry.py doctor --root .
+
+# Low-level pointer republish when metadata is already current
+python repo-reentry/scripts/repo_reentry.py link --root . --handoff <handoff>
 ```
 
 Use `--strict` for public, regulated, security-sensitive, or release handoffs.
 
-## What the inspector reads
-
-- Git metadata, changed paths, and recent commits
-- tracked and untracked file names
-- common project manifests
-- project instruction and documentation file names
-- environment-variable names from `.env.example`-style files
-
-It does not read `.env` values, private keys, credential stores, dependency caches, or Git object contents.
-
 ## Safety
 
-- inspection is read-only
-- handoffs use repository-relative paths
-- common token and private-key formats are rejected
-- unresolved placeholders fail verification
-- existing instruction files are preserved outside bounded marker blocks
-- `LATEST.md` is not published until verification succeeds
-- no commit, push, deployment, or external message is performed automatically
+- inspection and resume are read-only
+- common token, private-key, credential assignment, and credentialed URL patterns are rejected
+- `.env` values and key files are not read
+- dirty-file content hashing excludes sensitive paths
+- unresolved handoff or memory placeholders fail verification
+- paths must remain inside the repository
+- existing agent instructions are preserved outside bounded marker blocks
+- switch writes are preflighted, atomic, and rolled back on failure
+- no commit, push, deployment, or external message happens automatically
 
-Pattern checks are a safety net, not proof. Always review the final Git diff before committing.
+Pattern checks are a safety net, not proof. Inspect the final Git diff before committing.
 
 ## Repository structure
 
@@ -222,38 +204,39 @@ Pattern checks are a safety net, not proof. Always review the final Git diff bef
 repo-reentry/
 ├── SKILL.md
 ├── agents/openai.yaml
-├── assets/handoff-template.md
+├── assets/
+│   ├── handoff-template.md
+│   └── project-memory-template.md
 ├── references/
 │   ├── handoff-contract.md
+│   ├── memory-contract.md
 │   └── redaction-policy.md
-└── scripts/repo_reentry.py
+└── scripts/
+    ├── repo_reentry.py
+    ├── repo-reentry.ps1
+    └── repo-reentry
 ```
 
 ## Development
 
-Run the standard-library test suite:
-
 ```bash
+python -m py_compile repo-reentry/scripts/repo_reentry.py
 python -m unittest discover -s tests -v
-```
-
-Validate the Skill metadata with the official Skill Creator validator:
-
-```bash
 python /path/to/skill-creator/scripts/quick_validate.py repo-reentry
 ```
+
+CI runs on Windows and Linux across Python 3.10, 3.12, and 3.13.
 
 ## Design principles
 
 - agent-neutral source of truth
+- durable memory separate from active state
 - evidence before narrative
 - project files before chat memory
-- precise state words: implemented, verified, committed, pushed, deployed, released
-- safe, bounded changes to agent instruction files
-- short reactivation prompt, rich durable handoff
+- precise status words instead of vague “done” claims
+- bounded, reversible changes to agent entrypoints
+- short reactivation instruction, rich repository context
 
 ## License
 
-MIT
-
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+MIT. Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).

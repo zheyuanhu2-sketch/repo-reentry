@@ -1,5 +1,5 @@
 ---
-repo_reentry_version: 1
+repo_reentry_version: 2
 created_at: "{{created_at}}"
 updated_at: "{{updated_at}}"
 source_agent: "{{source_agent}}"
@@ -9,6 +9,7 @@ git_branch: "{{git_branch}}"
 git_head: "{{git_head}}"
 working_tree: "{{working_tree}}"
 snapshot_sha256: "{{snapshot_sha256}}"
+project_memory: "{{project_memory}}"
 ---
 
 # AI handoff: {{topic_title}}
@@ -70,5 +71,5 @@ Detected project instruction files:
 ## Reactivation prompt
 
 ```text
-Continue this repository from the latest Repo Reentry handoff. Read the repository's agent instructions, starting with AGENTS.md, then read docs/ai-handoffs/LATEST.md and the linked dated handoff. Inspect the current Git state and verify any stale claims before editing. Preserve the documented constraints and continue from the ordered next steps without relying on the previous chat.
+Continue this repository from Repo Reentry. Read the repository's agent instructions, then docs/ai-handoffs/PROJECT_MEMORY.md, docs/ai-handoffs/LATEST.md, and the linked dated handoff. Run Repo Reentry resume, reconcile any stale state against the repository, preserve documented constraints, and continue from the ordered next steps without relying on the previous chat.
 ```
