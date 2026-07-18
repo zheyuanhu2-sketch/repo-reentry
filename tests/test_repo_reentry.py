@@ -170,6 +170,8 @@ class RepoReentryTests(unittest.TestCase):
         payload = json.loads(result.stdout)
         self.assertEqual(payload["git"]["working_tree"], "clean")
         self.assertEqual(payload["git"]["changes"], [])
+        self.assertEqual(payload["git"]["continuity_working_tree"], "dirty")
+        self.assertTrue(payload["git"]["continuity_changes"])
 
     def test_link_preserves_existing_rules_and_detects_adapters(self) -> None:
         handoff = self.scaffold("universal-handoff")
@@ -242,6 +244,16 @@ class RepoReentryTests(unittest.TestCase):
         self.assertEqual(state["target_agent"], "Codex")
         resumed = json.loads(self.cli("resume", "--root", ".", "--json").stdout)
         self.assertEqual(resumed["status"], "READY")
+        self.assertEqual(resumed["continuity"]["working_tree"], "dirty")
+        self.assertFalse(resumed["continuity"]["affects_project_snapshot"])
+        self.assertIn("Do not rerun switch or link", resumed["continuity"]["guidance"])
+
+        readable = self.cli("resume", "--root", ".").stdout
+        self.assertIn("Project working tree: `clean`", readable)
+        self.assertIn("Continuity artifacts: `dirty`", readable)
+        self.assertIn("## Continuity-only Git changes", readable)
+        self.assertIn("Do not rerun switch or link", readable)
+        self.assertIn("do not scan the whole repository", readable)
 
     def test_resume_accepts_continuity_only_commit_after_checkpoint(self) -> None:
         handoff = self.scaffold("portable-checkpoint")

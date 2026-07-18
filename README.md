@@ -115,13 +115,47 @@ sh repo-reentry/scripts/repo-reentry inspect --root .
 
 ## Quick start
 
-Ask the current agent:
+### 1. Ask the current agent to prepare the handoff
 
 ```text
-Use $repo-reentry to checkpoint this project so I can switch to another agent without losing context.
+Use repo-reentry to prepare this project for handoff. Update PROJECT_MEMORY.md and the active handoff, switch from the current agent to Claude Code, then run resume and doctor. Stop changing product code when the checkpoint is ready.
 ```
 
-The Skill inspects the repository, creates or updates project memory and a dated handoff, verifies both, then runs:
+Replace `Claude Code` with the actual receiving agent.
+
+### 2. Open the same project directory in the receiving agent
+
+Run these commands in **PowerShell**, not inside an AI chat box:
+
+```powershell
+Set-Location -LiteralPath "D:\path\to\your-project"
+claude
+```
+
+If Claude already starts successfully from another directory, grant it access to the project from there:
+
+```powershell
+Set-Location $HOME
+claude --add-dir "D:\path\to\your-project"
+```
+
+### 3. Tell the new agent to take over
+
+```text
+Use repo-reentry to take over this project. Read AGENTS.md, docs/ai-handoffs/PROJECT_MEMORY.md, and docs/ai-handoffs/LATEST.md, then run resume and doctor. When status is READY, report the project's purpose, completed work, stopping point, next step, and verification command before changing code. Do not scan the whole repository.
+```
+
+A successful receiving agent reports `READY` and reconstructs the project and task state without asking the user to explain them again.
+
+### 4. Switch back later
+
+```text
+Update project memory and the active handoff, switch from Claude Code to Codex, verify the checkpoint, and stop changing code.
+```
+
+### Underlying commands
+
+Agents normally run these commands themselves; users do not need to supply a handoff filename:
 
 ```bash
 python repo-reentry/scripts/repo_reentry.py switch \
@@ -144,6 +178,10 @@ Status meanings:
 - `INVALID`: a pointer, digest, required section, adapter, or safety check failed.
 
 `READY` is an internal consistency result, not proof that deployments or external systems are current.
+
+`resume` and `doctor` report project changes separately from uncommitted Repo Reentry artifacts. A `READY` checkpoint may therefore coexist with a dirty raw `git status` when every changed path is a known continuity file. In that case, do not rerun `switch` or `link`; commit the continuity files only when a durable checkpoint has been authorized.
+
+On `READY`, the receiving agent uses project memory and the active handoff as an index, then reads only files required by the next step. It should not rescan the entire repository unless recorded context is missing, stale, or contradictory.
 
 To carry memory through a push or fresh clone, commit the generated continuity files after `switch`. Repo Reentry recognizes a descendant commit containing only known continuity paths as the same `READY` checkpoint; a commit that also changes product code correctly becomes `STALE`.
 

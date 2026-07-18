@@ -507,6 +507,7 @@ def snapshot(root: Path, recent_limit: int = 8) -> dict[str, Any]:
     file_set = set(files)
     all_changes = parse_git_status(root) if git_repo else []
     changes = [item for item in all_changes if not is_continuity_path(item["path"])]
+    continuity_changes = [item for item in all_changes if is_continuity_path(item["path"])]
     branch = git_output(root, "branch", "--show-current") if git_repo else ""
     head = git_output(root, "rev-parse", "--short=12", "HEAD") if git_repo else ""
     remote = git_output(root, "remote", "get-url", "origin") if git_repo else ""
@@ -524,6 +525,8 @@ def snapshot(root: Path, recent_limit: int = 8) -> dict[str, Any]:
             "head": head or "(unavailable)",
             "working_tree": "dirty" if changes else "clean",
             "changes": changes,
+            "continuity_working_tree": "dirty" if continuity_changes else "clean",
+            "continuity_changes": continuity_changes,
             "origin": remote or "(none or unavailable)",
             "recent_commits": recent_commits(root, recent_limit) if git_repo else [],
         },
@@ -1240,6 +1243,26 @@ def continuity_health(root: Path, strict: bool = False) -> dict[str, Any]:
     if strict and warnings:
         errors.extend(f"Strict mode: {warning}" for warning in warnings)
     status = "INVALID" if errors else ("STALE" if warnings else "READY")
+    continuity_changes = current["git"].get("continuity_changes", [])
+    if not continuity_changes:
+        continuity_guidance = "No uncommitted Repo Reentry continuity artifacts detected."
+    elif status == "READY":
+        continuity_guidance = (
+            "Only known Repo Reentry continuity paths are uncommitted. Their current checkpoint "
+            "content passed validation and they do not make the project snapshot stale. Do not "
+            "rerun switch or link merely to clean git status. Commit them only when the user "
+            "authorizes a durable checkpoint."
+        )
+    elif status == "STALE":
+        continuity_guidance = (
+            "Known continuity paths are also uncommitted, but they are not the cause of STALE. "
+            "Reconcile the project-state warnings above before continuing."
+        )
+    else:
+        continuity_guidance = (
+            "Known continuity paths are uncommitted and continuity validation failed. Resolve the "
+            "reported errors; do not assume the files are safe merely because they are continuity paths."
+        )
     return {
         "ok": not errors,
         "status": status,
@@ -1253,6 +1276,12 @@ def continuity_health(root: Path, strict: bool = False) -> dict[str, Any]:
             "head": current["git"]["head"],
             "working_tree": current["git"]["working_tree"],
             "snapshot_sha256": current["snapshot_sha256"],
+        },
+        "continuity": {
+            "working_tree": current["git"].get("continuity_working_tree", "clean"),
+            "changes": continuity_changes,
+            "affects_project_snapshot": False,
+            "guidance": continuity_guidance,
         },
         "errors": list(dict.fromkeys(errors)),
         "warnings": list(dict.fromkeys(warnings)),
@@ -1451,8 +1480,16 @@ def cmd_resume(args: argparse.Namespace) -> int:
             f"- Saved switch: `{result['source_agent'] or '(unknown)'}` -> `{result['target_agent'] or '(any agent)'}`",
             f"- Current branch: `{result['current']['branch']}`",
             f"- Current HEAD: `{result['current']['head']}`",
-            f"- Working tree: `{result['current']['working_tree']}`",
+            f"- Project working tree: `{result['current']['working_tree']}`",
+            f"- Continuity artifacts: `{result['continuity']['working_tree']}`",
         ]
+        if result["continuity"]["changes"]:
+            lines.extend(["", "## Continuity-only Git changes", ""])
+            lines.extend(
+                f"- `{item['status']}` `{item['path']}`"
+                for item in result["continuity"]["changes"]
+            )
+            lines.extend(["", result["continuity"]["guidance"]])
         if result["errors"]:
             lines.extend(["", "## Errors", ""])
             lines.extend(f"- {item}" for item in result["errors"])
@@ -1465,7 +1502,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
                     "",
                     "## Continue",
                     "",
-                    "Read the project memory and active handoff in that order. Reconcile every stale warning against the repository, preserve documented constraints, then continue from the handoff's ordered next steps.",
+                    "Read the project memory and active handoff in that order. When status is READY, do not scan the whole repository: open only the files named by the handoff and the next task. Reconcile stale warnings with targeted repository checks, preserve documented constraints, then continue from the handoff's ordered next steps.",
                 ]
             )
         print("\n".join(lines).rstrip() + "\n")

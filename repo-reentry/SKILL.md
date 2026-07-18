@@ -182,6 +182,8 @@ The receiving agent must run:
 
 Interpret `READY` as a digest-consistent checkpoint, `STALE` as valid saved memory that must be reconciled with newer repository state, and `INVALID` as missing, changed, or unsafe continuity artifacts. `READY` proves internal consistency, not that every recorded claim is universally true.
 
+Raw `git status` may still show uncommitted files under `docs/ai-handoffs/` or managed agent entrypoints after `switch`. Read the `continuity` object from `resume` or `doctor`: when the overall status is `READY`, continuity-only dirty paths are expected checkpoint output and do not make project state stale. Do not rerun `switch` or `link` merely to clean Git status. Commit those paths only when the user authorizes a durable checkpoint.
+
 ## Receiving a Handoff
 
 When starting work from Repo Reentry:
@@ -190,8 +192,11 @@ When starting work from Repo Reentry:
 2. Run `resume` and stop on `INVALID`.
 3. Read `PROJECT_MEMORY.md`, then `LATEST.md` and its linked handoff.
 4. Compare branch, HEAD, dirty paths, and verification commands with the saved checkpoint.
+   Distinguish `current.working_tree` (project evidence) from `continuity.working_tree` (Repo Reentry artifacts).
 5. Mark and reconcile stale statements explicitly.
 6. Continue from the listed next steps only after confirming they still apply.
+
+When status is `READY`, do not perform an unbounded repository scan. Treat `PROJECT_MEMORY.md` and the active handoff as the context index, then open only the files named there or required by the next concrete step. Expand inspection only when a recorded fact is missing, stale, contradictory, or insufficient for the requested change.
 
 Run `doctor --root .` when adapters, digests, or stable pointers may have been edited manually. Use `--strict` to fail on every stale warning.
 

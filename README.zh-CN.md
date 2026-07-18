@@ -115,13 +115,51 @@ sh repo-reentry/scripts/repo-reentry inspect --root .
 
 ## 快速使用
 
-对当前 Agent 说：
+### 1. 让当前 Agent 准备交接
+
+把这句话发给正在工作的 Codex、Claude Code、Hermes 或其他 Agent：
 
 ```text
-使用 $repo-reentry 为这个项目生成 checkpoint，让我可以切换到其他 Agent 而不丢上下文。
+使用 repo-reentry 为当前项目准备交接。更新 PROJECT_MEMORY.md 和当前 handoff，执行从当前 Agent 到 Claude Code 的 switch，再运行 resume 和 doctor 验证。完成后停止修改业务代码。
 ```
 
-Skill 会检查仓库，创建或更新长期项目记忆与当前 handoff，验证两者，然后运行：
+把 `Claude Code` 换成实际接管者。Skill 会创建或更新长期项目记忆、当前任务 handoff 和机器 checkpoint。
+
+### 2. 让接管 Agent 打开同一个项目目录
+
+下面是 **PowerShell 命令**，应输入终端，不要输入 Claude/Codex 的聊天框：
+
+```powershell
+Set-Location -LiteralPath "D:\你的\项目路径"
+claude
+```
+
+如果 Claude 已经能在另一个目录正常启动，可以从该目录授权目标项目：
+
+```powershell
+Set-Location $HOME
+claude --add-dir "D:\你的\项目路径"
+```
+
+### 3. 告诉新 Agent 接管
+
+把这句话发给新 Agent：
+
+```text
+使用 repo-reentry 接管当前项目。先读取 AGENTS.md、docs/ai-handoffs/PROJECT_MEMORY.md 和 docs/ai-handoffs/LATEST.md，然后运行 resume 和 doctor。状态为 READY 后，先告诉我项目用途、已完成工作、当前停止点、下一步和验证命令；暂时不要修改代码，也不要扫描整个仓库。
+```
+
+成功时，新 Agent 应在不需要用户重新解释项目的情况下报告 `READY`，并准确复述项目与任务状态。
+
+### 4. 完成后切回原 Agent
+
+```text
+更新项目记忆和当前 handoff，执行从 Claude Code 到 Codex 的 switch，验证 checkpoint 后停止修改代码。
+```
+
+### 对应的底层命令
+
+Agent 通常会自动运行这些命令，用户不需要手动填写 handoff 文件名：
 
 ```bash
 python repo-reentry/scripts/repo_reentry.py switch \
@@ -131,7 +169,7 @@ python repo-reentry/scripts/repo_reentry.py switch \
   --target-agent "Codex"
 ```
 
-接手的 Agent 运行：
+接手的 Agent 会运行：
 
 ```bash
 python repo-reentry/scripts/repo_reentry.py resume --root .
@@ -144,6 +182,10 @@ python repo-reentry/scripts/repo_reentry.py resume --root .
 - `INVALID`：稳定指针、摘要、必需章节、适配器或安全检查失败。
 
 `READY` 只代表仓库内 checkpoint 一致，不代表部署或外部系统一定是最新状态。
+
+`resume` 和 `doctor` 会把业务代码变化与未提交的 Repo Reentry 连续性文件分开报告。因此，当原始 `git status` 只包含已知交接文件时，checkpoint 仍然可以是 `READY`。此时不要为了“清理 Git 状态”而重新运行 `switch` 或 `link`；只有在用户授权保存持久 checkpoint 时才提交这些文件。
+
+状态为 `READY` 时，接管 Agent 会把项目记忆和当前 handoff 当作上下文索引，只读取下一步需要的文件。除非记录缺失、过期或互相矛盾，否则不应重新扫描整个仓库。
 
 如果记忆需要跟随 push 或 fresh clone，请在 `switch` 后提交生成的连续性文件。只包含 Repo Reentry 已知连续性路径的后续提交仍会保持同一个 `READY` checkpoint；如果该提交同时包含业务代码，则会正确变成 `STALE`。
 

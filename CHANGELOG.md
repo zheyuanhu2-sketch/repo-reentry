@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.1 - 2026-07-19
+
+- separate project working-tree evidence from uncommitted continuity artifacts in `inspect`, `resume`, and `doctor`
+- explain that continuity-only dirty paths can coexist with `READY`
+- tell receiving agents not to rerun `switch` or `link` merely to clean raw Git status
+
 ## v0.2.0 - 2026-07-18
 
 - add durable `PROJECT_MEMORY.md` separate from active task handoffs
